@@ -136,24 +136,91 @@ object AccountApi {
 
     // ---------------- 积分 ----------------
 
-    /** usage_summary.total_amount 优先，其次 remaining/available 与套餐字段。 */
+    /**
+     * 积分取「剩余」而非「总量」，三级来源与 Windows 版 AccountPool.cpp:134-240 一致：
+     *  1) usage_summary.remaining_amount / available_amount（优先），否则 total_amount - consumed_amount
+     *  2) cn_credits_remain_info / credits_remain_info / creditsRemainInfo 下的 ide_credits / remaining_amount
+     *  3) user_entitlement_pack_list：Σ max(0, quota.credits_limit - usage.credits_amount)，跳过已过期与权益包
+     */
     fun parseCredits(root: JSONObject): Double? {
-        val summary = deepObject(root, "usage_summary")
-        if (summary != null) {
-            (summary.opt("total_amount") as? Number)?.let { return it.toDouble() }
-            (summary.opt("remaining_amount") as? Number)?.let { return it.toDouble() }
-            (summary.opt("available_amount") as? Number)?.let { return it.toDouble() }
+        usageSummaryCredits(root)?.let { return it }
+        creditsEventCredits(root)?.let { return it }
+        creditsPackCredits(root)?.let { return it }
+        return null
+    }
+
+    /** 数字或纯数字字符串。 */
+    private fun asNumber(v: Any?): Double? = when (v) {
+        is Number -> v.toDouble()
+        is String -> v.trim().toDoubleOrNull()
+        else -> null
+    }
+
+    private fun usageSummaryCredits(node: Any?, depth: Int = 0): Double? {
+        if (depth > 8) return null
+        if (node is JSONObject) {
+            val summary = node.optJSONObject("usage_summary")
+            if (summary != null) {
+                (asNumber(summary.opt("remaining_amount")) ?: asNumber(summary.opt("available_amount")))
+                    ?.let { return it.coerceAtLeast(0.0) }
+                val total = asNumber(summary.opt("total_amount"))
+                val used = asNumber(summary.opt("consumed_amount"))
+                if (total != null && used != null) return (total - used).coerceAtLeast(0.0)
+            }
+            for (k in node.keys()) usageSummaryCredits(node.opt(k), depth + 1)?.let { return it }
+        } else if (node is JSONArray) {
+            for (i in 0 until node.length()) usageSummaryCredits(node.opt(i), depth + 1)?.let { return it }
         }
-        (root.opt("usage_summary") as? JSONObject)?.let { s ->
-            (s.opt("total_amount") as? Number)?.let { return it.toDouble() }
+        return null
+    }
+
+    private fun creditsEventCredits(node: Any?, depth: Int = 0): Double? {
+        if (depth > 10) return null
+        if (node is JSONObject) {
+            for (key in listOf("cn_credits_remain_info", "credits_remain_info", "creditsRemainInfo")) {
+                val info = node.optJSONObject(key) ?: continue
+                for (field in listOf("ide_credits", "ideCredits", "remaining_amount", "available_amount")) {
+                    asNumber(info.opt(field))?.let { return it.coerceAtLeast(0.0) }
+                }
+            }
+            for (field in listOf("ide_credits", "ideCredits")) {
+                asNumber(node.opt(field))?.let { return it.coerceAtLeast(0.0) }
+            }
+            for (k in node.keys()) creditsEventCredits(node.opt(k), depth + 1)?.let { return it }
+        } else if (node is JSONArray) {
+            for (i in 0 until node.length()) creditsEventCredits(node.opt(i), depth + 1)?.let { return it }
         }
-        findNumber(root, setOf(
-            "ide_credits", "ideCredits", "remaining_amount", "available_amount",
-            "credits_remain", "credits"
-        ))?.let { return it }
-        val total = findNumber(root, setOf("total_amount"))
-        val used = findNumber(root, setOf("consumed_amount"))
-        if (total != null && used != null) return total - used
+        return null
+    }
+
+    private fun creditsPackCredits(node: Any?, depth: Int = 0): Double? {
+        if (depth > 8) return null
+        if (node is JSONObject) {
+            val packs = node.optJSONArray("user_entitlement_pack_list")
+            if (packs != null && packs.length() > 0) {
+                val now = System.currentTimeMillis() / 1000
+                var sum = 0.0
+                var found = false
+                for (i in 0 until packs.length()) {
+                    val item = packs.optJSONObject(i) ?: continue
+                    val base = item.optJSONObject("entitlement_base_info") ?: continue
+                    var expiry = (asNumber(item.opt("expire_time")) ?: 0.0).toLong()
+                    if (expiry == 0L) expiry = (asNumber(base.opt("end_time")) ?: 0.0).toLong()
+                    if (expiry > 0 && expiry <= now) continue
+                    val quota = base.optJSONObject("quota") ?: continue
+                    val limit = asNumber(quota.opt("credits_limit")) ?: continue
+                    if (limit < 0) continue // 权益包，不是积分包
+                    val usage = item.optJSONObject("usage") ?: base.optJSONObject("usage")
+                    val used = asNumber(usage?.opt("credits_amount")) ?: 0.0
+                    sum += (limit - used).coerceAtLeast(0.0)
+                    found = true
+                }
+                if (found) return sum
+            }
+            for (k in node.keys()) creditsPackCredits(node.opt(k), depth + 1)?.let { return it }
+        } else if (node is JSONArray) {
+            for (i in 0 until node.length()) creditsPackCredits(node.opt(i), depth + 1)?.let { return it }
+        }
         return null
     }
 
@@ -204,9 +271,10 @@ object AccountApi {
             JSONObject().put("require_usage", true).put("req_source", 0)) ?: return null
         val code = findCode(root)
         if (code != null && code != 0) return null
+        // 用总量口径比较签到前后；上游若没给总量，退回剩余积分口径。
         return deepObject(root, "usage_summary")?.let { s ->
             (s.opt("total_amount") as? Number)?.toDouble()
-        }
+        } ?: parseCredits(root)
     }
 
     // ---------------- 签到 ----------------

@@ -26,12 +26,40 @@ class AccountLogicTest {
     }
 
     @Test
-    fun creditsPreferUsageSummaryTotal() {
+    fun creditsPreferRemainingOverTotal() {
+        // 剩余量优先；总量（total_amount）不是余额，把 1234.5 当积分是错的。
         val root = JSONObject(
-            """{"usage_summary":{"total_amount":1234.5,"consumed_amount":34.5},
-               "cn_credits_remain_info":{"ide_credits":1200}}"""
+            """{"usage_summary":{"total_amount":1234.5,"consumed_amount":34.5,
+               "remaining_amount":1200,"available_amount":1100}}"""
         )
-        assertEquals(1234.5, AccountApi.parseCredits(root)!!, 0.0001)
+        assertEquals(1200.0, AccountApi.parseCredits(root)!!, 0.0001)
+    }
+
+    @Test
+    fun creditsUseTotalMinusConsumedWhenRemainingMissing() {
+        val root = JSONObject("""{"usage_summary":{"total_amount":1234.5,"consumed_amount":34.5}}""")
+        assertEquals(1200.0, AccountApi.parseCredits(root)!!, 0.0001)
+    }
+
+    @Test
+    fun creditsClampNegativeToZero() {
+        val root = JSONObject("""{"usage_summary":{"total_amount":10,"consumed_amount":50}}""")
+        assertEquals(0.0, AccountApi.parseCredits(root)!!, 0.0001)
+    }
+
+    @Test
+    fun creditsFromEntitlementPacks() {
+        val future = System.currentTimeMillis() / 1000 + 86400
+        val root = JSONObject(
+            """{"user_entitlement_pack_list":[
+                 {"entitlement_base_info":{"quota":{"credits_limit":500},"end_time":$future},
+                  "usage":{"credits_amount":120}},
+                 {"entitlement_base_info":{"quota":{"credits_limit":300},"end_time":$future}},
+                 {"entitlement_base_info":{"quota":{"credits_limit":100}},"expire_time":1000}
+               ]}"""
+        )
+        // 380 + 300，过期的 100 不算
+        assertEquals(680.0, AccountApi.parseCredits(root)!!, 0.0001)
     }
 
     @Test

@@ -39,7 +39,7 @@ Trae 官方网页登录获得，不需要在手机上安装 Trae。
 | 按钮 | 上游接口 | 行为 |
 | --- | --- | --- |
 | 立即签到领积分 | `POST /trae/api/v2/ug/checkin_credits/status` 再 `claim` | 先查状态，未签才领取；已签到显示「今日已签到」，不重复领取 |
-| 刷新积分 | `POST /trae/api/v2/pay/ide_user_ent_usage` | 取 `usage_summary.total_amount`，按需回退到 `remaining_amount`/`ide_credits` |
+| 刷新积分 | `POST /trae/api/v2/pay/ide_user_ent_usage` | 取**剩余**积分：`usage_summary.remaining_amount`/`available_amount`，否则 `total_amount - consumed_amount`，再退回 `credits_remain_info.ide_credits`，最后汇总权益包 `credits_limit - credits_amount` |
 
 签到请求体为 `{"req_source":1}`，设备号写在 `x-device-id` 头，算法与 Windows 版一致：
 `100000000000000 + (SHA256("TraeRelay-checkin-probe:" + userId)[0..8] % 900000000000000)`。
