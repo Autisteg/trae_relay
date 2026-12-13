@@ -138,9 +138,12 @@ data class Account(
     var deviceInfo: String = "",
     var privateKey: String = "",
     var edition: String = "cn",
-    var lastUsed: Long = 0
+    var lastUsed: Long = 0,
+    /** 请求设备注册资料（deviceId/installId/pcUuid/mac/activated），对应上游 requestDevice。 */
+    var requestDevice: JSONObject = JSONObject()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
+        put("requestDevice", requestDevice)
         put("nickname", nickname); put("userId", userId); put("accessToken", accessToken)
         put("refreshToken", refreshToken); put("expiredTs", expiredTs); put("clientId", clientId)
         put("host", host); put("deviceId", deviceId); put("machineId", machineId)
@@ -157,6 +160,7 @@ data class Account(
             machineId = o.optString("machineId"); deviceInfo = o.optString("deviceInfo")
             privateKey = o.optString("privateKey"); edition = o.optString("edition", "cn")
             lastUsed = o.optLong("lastUsed")
+            requestDevice = o.optJSONObject("requestDevice") ?: JSONObject()
         }
     }
 }
@@ -267,12 +271,33 @@ object Store {
             val f = accFile()
             account = if (f.exists()) {
                 try {
-                    Account.fromJson(JSONObject(Crypto.aesDecrypt(f.readText())))
+                    val loaded = Account.fromJson(JSONObject(Crypto.aesDecrypt(f.readText())))
+                    // v0.22/v0.23：加载时准备请求设备；失败则停止启用该账号，
+                    // 不保留旧 ID，避免把机器编号或空值当作设备 ID 发出。
+                    if (!RequestDevice.validId(loaded.deviceId) || !loaded.requestDevice.optBoolean("activated", false)) {
+                        try {
+                            if (RequestDevice.ensure(loaded, config)) persistAccount(loaded)
+                        } catch (e: Throwable) {
+                            Logs.add("设备注册失败，账号未启用：${e.message}")
+                            return@synchronized
+                        }
+                    }
+                    Logs.add("请求设备：${loaded.deviceId}（${if (loaded.requestDevice.optBoolean("activated", false)) "已激活" else "未激活"}）")
+                    loaded
                 } catch (e: Throwable) {
                     Logs.add("读取账号失败: ${e.message}")
                     null
                 }
             } else null
+        }
+    }
+
+    /** 直接把账号写入加密文件，不改变内存中的活动账号。 */
+    private fun persistAccount(a: Account) {
+        try {
+            accFile().writeText(Crypto.aesEncrypt(a.toJson().toString()))
+        } catch (e: Throwable) {
+            Logs.add("写入账号失败: ${e.message}")
         }
     }
 

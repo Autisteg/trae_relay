@@ -55,6 +55,8 @@ object Upstream {
     fun ideHeaders(a: Account, cfg: Config, sse: Boolean): Map<String, String> {
         val map = LinkedHashMap<String, String>()
         map["Content-Type"] = "application/json"
+        // IDE 接口按客户端标识校验请求；通用 HTTP 层继续使用程序自身的 UA。
+        map["User-Agent"] = "TraeClient/TTNet"
         map["Authorization"] = "Cloud-IDE-JWT " + a.accessToken
         map["X-Cloudide-Token"] = a.accessToken
         map["X-Ide-Token"] = a.accessToken
@@ -63,7 +65,8 @@ object Upstream {
         map["x-app-id"] = APP_ID
         map["x-app-version"] = "default"
         map["x-app-version-code"] = cfg.ideVersionCode
-        map["x-device-id"] = a.deviceId.ifBlank { a.machineId.ifBlank { "0" } }
+        // v0.23：不再用机器码回退设备 ID，避免把机器编号当成设备 ID 发送。
+        map["x-device-id"] = a.deviceId
         map["x-machine-id"] = a.machineId.ifBlank { "0" }
         map["x-request-id"] = Crypto.uuid()
         map["x-ide-version"] = cfg.ideVersion

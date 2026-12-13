@@ -3,6 +3,7 @@ package vip.traerelay.app
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -154,5 +155,60 @@ class AccountLogicTest {
     fun rateLabelMarksMissingUpstream() {
         val label = Catalog.rateLabel(ModelCaps(), 0)
         assertTrue(label.contains("上游未提供"))
+    }
+
+    // ---------------- v0.23 请求设备 ----------------
+
+    @Test
+    fun validIdAcceptsUpstreamNumericIds() {
+        assertTrue(RequestDevice.validId("7212345678901234567"))
+        assertTrue(RequestDevice.validId("1"))
+    }
+
+    @Test
+    fun validIdRejectsUuidsEmptyAndAllZero() {
+        // 旧实现把 UUID / 机器码当设备 ID，这些都必须被判为无效
+        assertFalse(RequestDevice.validId(""))
+        assertFalse(RequestDevice.validId("8f2b1c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d"))
+        assertFalse(RequestDevice.validId("0"))
+        assertFalse(RequestDevice.validId("0000000"))
+        // 超过 20 位
+        assertFalse(RequestDevice.validId("123456789012345678901"))
+        // 含非数字
+        assertFalse(RequestDevice.validId("12345a"))
+    }
+
+    @Test
+    fun headersNoLongerFallBackToMachineId() {
+        val cfg = Config()
+        val a = Account().apply { machineId = "machine-abc"; deviceId = "" }
+        val h = Upstream.ideHeaders(a, cfg, sse = false)
+        // v0.23：不再用机器码回退，空设备 ID 就发空值
+        assertEquals("", h["x-device-id"])
+        assertEquals("machine-abc", h["x-machine-id"])
+        // v0.22：IDE 请求带客户端 User-Agent
+        assertEquals("TraeClient/TTNet", h["User-Agent"])
+    }
+
+    @Test
+    fun headersUseRegisteredDeviceId() {
+        val cfg = Config()
+        val a = Account().apply { machineId = "machine-abc"; deviceId = "7212345678901" }
+        val h = Upstream.ideHeaders(a, cfg, sse = false)
+        assertEquals("7212345678901", h["x-device-id"])
+    }
+
+    @Test
+    fun accountPersistsRequestDeviceProfile() {
+        val a = Account().apply {
+            deviceId = "7212345678901"
+            requestDevice = org.json.JSONObject()
+                .put("deviceId", "7212345678901")
+                .put("installId", "9988776655")
+                .put("activated", true)
+        }
+        val roundTrip = Account.fromJson(a.toJson())
+        assertEquals("7212345678901", roundTrip.requestDevice.optString("deviceId"))
+        assertTrue(roundTrip.requestDevice.optBoolean("activated"))
     }
 }

@@ -11,9 +11,9 @@ data class Resp(val code: Int, val body: String)
 
 /** 极简 HTTPS 客户端，只处理本服务需要的场景（JSON POST + SSE 行读取）。 */
 object Http {
-    private fun open(url: String, headers: Map<String, String>, body: ByteArray?, timeoutMs: Int): HttpURLConnection {
+    private fun open(url: String, headers: Map<String, String>, body: ByteArray?, timeoutMs: Int, method: String = "POST"): HttpURLConnection {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.requestMethod = "POST"
+        c.requestMethod = method
         c.connectTimeout = minOf(timeoutMs, 20000)
         c.readTimeout = timeoutMs
         c.doInput = true
@@ -28,14 +28,30 @@ object Http {
         return c
     }
 
+    private fun exec(c: HttpURLConnection): Resp {
+        val code = c.responseCode
+        val stream = if (code in 200..299) c.inputStream else (c.errorStream ?: c.inputStream)
+        val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+        return Resp(code, text)
+    }
+
+    fun get(url: String, headers: Map<String, String>, timeoutMs: Int = 60000): Resp {
+        var c: HttpURLConnection? = null
+        return try {
+            c = open(url, headers, null, timeoutMs, "GET")
+            exec(c)
+        } catch (e: Throwable) {
+            Resp(0, e.message ?: e.javaClass.simpleName)
+        } finally {
+            c?.disconnect()
+        }
+    }
+
     fun post(url: String, headers: Map<String, String>, body: String, timeoutMs: Int = 60000): Resp {
         var c: HttpURLConnection? = null
         return try {
             c = open(url, headers, body.toByteArray(Charsets.UTF_8), timeoutMs)
-            val code = c.responseCode
-            val stream = if (code in 200..299) c.inputStream else (c.errorStream ?: c.inputStream)
-            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-            Resp(code, text)
+            exec(c)
         } catch (e: Throwable) {
             Resp(0, e.message ?: e.javaClass.simpleName)
         } finally {

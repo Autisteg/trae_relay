@@ -123,6 +123,22 @@ class LoginActivity : Activity() {
         Thread({
             try {
                 val a = Login.finish(s, query, Store.config)
+                // v0.22/v0.23：登录时注册/复用请求设备，失败则停止启用，不发送伪造设备 ID。
+                try {
+                    if (RequestDevice.ensure(a, Store.config)) {
+                        Logs.add("请求设备已就绪：" + a.deviceId)
+                    } else {
+                        Logs.add("请求设备已复用：" + a.deviceId)
+                    }
+                } catch (e: Throwable) {
+                    Logs.add("设备注册失败：" + e.message)
+                    main.post {
+                        Toast.makeText(this, "设备注册失败，账号未启用：" + e.message, Toast.LENGTH_LONG).show()
+                        setResult(RESULT_CANCELED)
+                        finish()
+                    }
+                    return@Thread
+                }
                 Store.saveAccount(a)
                 Logs.add("网页登录成功：${a.nickname}（${a.userId}）")
                 Thread({
